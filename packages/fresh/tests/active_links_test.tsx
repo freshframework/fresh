@@ -6,6 +6,7 @@ import {
   buildProd,
   Doc,
   parseHtml,
+  waitForText,
   withBrowserApp,
 } from "./test_utils.tsx";
 
@@ -84,7 +85,7 @@ Deno.test({
 });
 
 Deno.test({
-  name: "active links - query params differentiate current vs ancestor",
+  name: "active links - only the same path and query is current",
   fn: async () => {
     function TabView() {
       return (
@@ -105,28 +106,64 @@ Deno.test({
 
     const server = new FakeServer(app.handler());
 
-    // When visiting /tabs?sort=name, only that link is "current"
     let res = await server.get("/tabs?sort=name");
     let doc = parseHtml(await res.text());
 
-    // Exact match including query params
-    assertSelector(doc, `a[href='/tabs?sort=name'][data-current]`);
-    assertSelector(doc, `a[href='/tabs?sort=name'][aria-current="page"]`);
+    assertSelector(
+      doc,
+      `a[href='/tabs?sort=name'][data-current][aria-current="page"]`,
+    );
+    assertNotSelector(doc, "a[href='/tabs'][aria-current]");
+    assertNotSelector(doc, "a[href='/tabs?sort=price'][aria-current]");
 
-    // Different query params → ancestor, not current
-    assertNotSelector(doc, `a[href='/tabs?sort=price'][data-current]`);
-    assertSelector(doc, `a[href='/tabs?sort=price'][data-ancestor]`);
-
-    // Link without query params matches regardless
-    assertSelector(doc, `a[href='/tabs'][data-current]`);
-
-    // When visiting /tabs (no query), all links on same path are current
     res = await server.get("/tabs");
     doc = parseHtml(await res.text());
-    assertSelector(doc, `a[href='/tabs'][data-current]`);
-    // Links with query params → ancestor since current URL has no query
-    assertSelector(doc, `a[href='/tabs?sort=name'][data-ancestor]`);
-    assertSelector(doc, `a[href='/tabs?sort=price'][data-ancestor]`);
+    assertSelector(doc, `a[href='/tabs'][data-current][aria-current="page"]`);
+    assertNotSelector(doc, "a[href='/tabs?sort=name'][aria-current]");
+    assertNotSelector(doc, "a[href='/tabs?sort=price'][aria-current]");
+  },
+});
+
+Deno.test({
+  name:
+    "active links - query changes update current links on client navigation",
+  fn: async () => {
+    const app = testApp().get("/tabs", (ctx) => {
+      const sort = ctx.url.searchParams.get("sort") ?? "all";
+      return ctx.render(
+        <Doc>
+          <div f-client-nav>
+            <a href="/tabs">All</a>
+            <a href="/tabs?sort=name">Sort by name</a>
+            <a href="/tabs?sort=price">Sort by price</a>
+            <Partial name="results">
+              <p class="sort">{sort}</p>
+            </Partial>
+          </div>
+        </Doc>,
+      );
+    });
+
+    await withBrowserApp(app, async (page, address) => {
+      await page.goto(`${address}/tabs`, { waitUntil: "load" });
+      await page.locator<HTMLAnchorElement>("a[href='/tabs']").evaluate((
+        link,
+      ) => link.setAttribute("data-original-link", ""));
+      await page.locator("a[href='/tabs?sort=name']").click();
+      await waitForText(page, ".sort", "name");
+
+      const doc = parseHtml(await page.content());
+      assertSelector(doc, "a[href='/tabs'][data-original-link]");
+      assertSelector(
+        doc,
+        `a[href='/tabs?sort=name'][data-current][aria-current="page"]`,
+      );
+      assertNotSelector(
+        doc,
+        "a[href='/tabs']:is([aria-current], [data-current], [data-ancestor])",
+      );
+      assertNotSelector(doc, "a[href='/tabs?sort=price'][aria-current]");
+    });
   },
 });
 
