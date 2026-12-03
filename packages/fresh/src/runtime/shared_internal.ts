@@ -45,7 +45,7 @@ export const enum UrlMatchKind {
 export function matchesUrl(
   current: string,
   needle: string,
-  currentSearch?: string,
+  currentSearch = "",
 ): UrlMatchKind {
   const needleUrl = new URL(needle, "http://localhost");
   let href = needleUrl.pathname;
@@ -60,12 +60,8 @@ export function matchesUrl(
   }
 
   if (current === href) {
-    // If the link has query params, only mark as current if they match
-    if (
-      needleSearch && currentSearch !== undefined &&
-      needleSearch !== currentSearch
-    ) {
-      return UrlMatchKind.Ancestor;
+    if (needleSearch !== currentSearch) {
+      return UrlMatchKind.None;
     }
     return UrlMatchKind.Current;
   } else if (current.startsWith(href + "/") || href === "/") {
