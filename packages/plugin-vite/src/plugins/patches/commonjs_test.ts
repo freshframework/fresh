@@ -8,14 +8,16 @@ function runTest(
   const res = babel.transformSync(options.input, {
     filename: options.filename ?? "foo.js",
     babelrc: false,
-    plugins: [cjsPlugin],
+    plugins: [[cjsPlugin, { moduleId: "file:foo.js" }]],
   });
 
   const output = res?.code ?? "";
   expect(output).toEqual(options.expected);
 }
 
-const INIT = `var exports = {},
+const INIT =
+  `import { tagRequire as _tagRequire } from "virtual:fresh-cjs-require";
+var exports = {},
   module = {};
 Object.defineProperty(module, "exports", {
   get() {
@@ -37,10 +39,15 @@ if (typeof exports === "object" && exports !== null && "default" in exports) {
 }`;
 
 const DEFAULT_EXPORT_END = `export default _default;
-export var __require = exports;`;
+export var __require = _tagRequire("file:foo.js", exports);`;
 const IMPORT_REQUIRE = `import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);`;
 const EXPORT_ES_MODULE = `export var __esModule = exports.__esModule;`;
+const READ_REQUIRE =
+  `import { readRequire as _readRequire } from "virtual:fresh-cjs-require";`;
+function requireKey(specifier: string): string {
+  return `import _requireKey from "virtual:fresh-cjs-key:${specifier}";`;
+}
 
 Deno.test("commonjs - module.exports default", () => {
   runTest({
@@ -202,8 +209,10 @@ Deno.test("commonjs - require", () => {
     input: `var foo = require("tape");
 console.log(foo);
 `,
-    expected: `import * as _mod from "tape";
-var foo = _mod.__require ?? _mod.default ?? _mod;
+    expected: `${READ_REQUIRE}
+${requireKey("tape")}
+import * as _mod from "tape";
+var foo = _readRequire(_mod.__require, _requireKey) ?? _mod.default ?? _mod;
 console.log(foo);`,
   });
 });
@@ -246,16 +255,20 @@ console.log(foo);`,
 Deno.test("commonjs - require function call", () => {
   runTest({
     input: `var a = require('./a')()`,
-    expected: `import * as _mod from './a';
-var a = (_mod.__require ?? _mod.default ?? _mod)();`,
+    expected: `${READ_REQUIRE}
+${requireKey("./a")}
+import * as _mod from './a';
+var a = (_readRequire(_mod.__require, _requireKey) ?? _mod.default ?? _mod)();`,
   });
 });
 
 Deno.test("commonjs - require var decls", () => {
   runTest({
     input: `var a = require('./a'), b = 42;`,
-    expected: `import * as _mod from './a';
-var a = _mod.__require ?? _mod.default ?? _mod,
+    expected: `${READ_REQUIRE}
+${requireKey("./a")}
+import * as _mod from './a';
+var a = _readRequire(_mod.__require, _requireKey) ?? _mod.default ?? _mod,
   b = 42;`,
   });
 });
@@ -302,8 +315,10 @@ Deno.test("commonjs - define exports", () => {
     input: `var utils_1 = require("./bar");
 Object.defineProperty(exports, "foo", { enumerable: true, get: function () { return utils_1.foo; } });`,
     expected: `${INIT}
+${READ_REQUIRE}
+${requireKey("./bar")}
 import * as _mod from "./bar";
-var utils_1 = _mod.__require ?? _mod.default ?? _mod;
+var utils_1 = _readRequire(_mod.__require, _requireKey) ?? _mod.default ?? _mod;
 exports.foo = utils_1.foo;
 var _foo = exports.foo;
 export { _foo as foo };
@@ -317,8 +332,10 @@ Deno.test("commonjs - define exports #2", () => {
     input: `var utils_1 = require("./bar");
 Object.defineProperty(exports, "foo", { enumerable: true, get() { return utils_1.foo; } });`,
     expected: `${INIT}
+${READ_REQUIRE}
+${requireKey("./bar")}
 import * as _mod from "./bar";
-var utils_1 = _mod.__require ?? _mod.default ?? _mod;
+var utils_1 = _readRequire(_mod.__require, _requireKey) ?? _mod.default ?? _mod;
 exports.foo = utils_1.foo;
 var _foo = exports.foo;
 export { _foo as foo };
