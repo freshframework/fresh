@@ -3,11 +3,17 @@ import { builtinModules } from "node:module";
 
 const BUILTINS = new Set(builtinModules);
 
+export const REQUIRE_KEY = "virtual:fresh-cjs-key:";
+export const REQUIRE_RUNTIME = "virtual:fresh-cjs-require";
+
 export function cjsPlugin(
   { types: t }: { types: typeof types },
+  { moduleId }: { moduleId: string },
 ): PluginObj {
   const HAS_ES_MODULE = "esModule";
   const REQUIRE_CALLS = "requireCalls";
+  const READ_REQUIRE = "readRequire";
+  const REQUIRE_KEYS = "requireKeys";
   const ROOT_SCOPE = "rootScope";
   const EXPORTED = "exported";
   const EXPORTED_NAMESPACES = "exported_namespaces";
@@ -33,6 +39,7 @@ export function cjsPlugin(
       Program: {
         enter(path, state) {
           state.set(ROOT_SCOPE, path.scope);
+          state.set(REQUIRE_KEYS, new Map<string, types.Identifier>());
           state.set(EXPORTED, new Set<string>());
           state.set(EXPORTED_NAMESPACES, new Set<string>());
           state.set(REEXPORT, null);
@@ -72,6 +79,25 @@ export function cjsPlugin(
                 ),
               );
             }
+          }
+          for (const [specifier, key] of state.get(REQUIRE_KEYS)) {
+            path.unshiftContainer(
+              "body",
+              t.importDeclaration(
+                [t.importDefaultSpecifier(t.cloneNode(key))],
+                t.stringLiteral(REQUIRE_KEY + specifier),
+              ),
+            );
+          }
+          const readRequire = state.get(READ_REQUIRE);
+          if (readRequire) {
+            path.unshiftContainer(
+              "body",
+              t.importDeclaration(
+                [t.importSpecifier(readRequire, t.identifier("readRequire"))],
+                t.stringLiteral(REQUIRE_RUNTIME),
+              ),
+            );
           }
 
           const reexport = state.get(REEXPORT);
@@ -449,17 +475,26 @@ export function cjsPlugin(
               );
             }
 
+            const tagRequire = path.scope.generateUidIdentifier("tagRequire");
+            path.unshiftContainer(
+              "body",
+              t.importDeclaration(
+                [t.importSpecifier(tagRequire, t.identifier("tagRequire"))],
+                t.stringLiteral(REQUIRE_RUNTIME),
+              ),
+            );
             path.pushContainer("body", t.exportDefaultDeclaration(id));
             path.pushContainer(
               "body",
-              t.exportNamedDeclaration(
-                t.variableDeclaration("var", [
-                  t.variableDeclarator(
-                    t.identifier("__require"),
+              t.exportNamedDeclaration(t.variableDeclaration("var", [
+                t.variableDeclarator(
+                  t.identifier("__require"),
+                  t.callExpression(tagRequire, [
+                    t.stringLiteral(moduleId),
                     t.identifier("exports"),
-                  ),
-                ]),
-              ),
+                  ]),
+                ),
+              ])),
             );
           }
 
@@ -538,7 +573,7 @@ export function cjsPlugin(
 
             mods.push({
               id,
-              specifier: t.cloneNode(path.node.arguments[0], true),
+              specifier: t.cloneNode(source, true),
             });
 
             if (
@@ -585,23 +620,34 @@ export function cjsPlugin(
                   path.replaceWith(t.cloneNode(id, true));
                 }
               } else {
-                path.replaceWith(
+                const requireKeys = state.get(REQUIRE_KEYS) as Map<
+                  string,
+                  types.Identifier
+                >;
+                const key: types.Identifier = requireKeys.get(source.value) ??
+                  root.generateUidIdentifier("requireKey");
+                requireKeys.set(source.value, key);
+                const read = state.get(READ_REQUIRE) ??
+                  root.generateUidIdentifier("readRequire");
+                state.set(READ_REQUIRE, read);
+                path.replaceWith(t.logicalExpression(
+                  "??",
+                  t.callExpression(t.cloneNode(read), [
+                    t.memberExpression(
+                      t.cloneNode(id),
+                      t.identifier("__require"),
+                    ),
+                    t.cloneNode(key),
+                  ]),
                   t.logicalExpression(
                     "??",
                     t.memberExpression(
-                      t.cloneNode(id, true),
-                      t.identifier("__require"),
+                      t.cloneNode(id),
+                      t.identifier("default"),
                     ),
-                    t.logicalExpression(
-                      "??",
-                      t.memberExpression(
-                        t.cloneNode(id, true),
-                        t.identifier("default"),
-                      ),
-                      t.cloneNode(id, true),
-                    ),
+                    t.cloneNode(id),
                   ),
-                );
+                ));
               }
               return;
             }
