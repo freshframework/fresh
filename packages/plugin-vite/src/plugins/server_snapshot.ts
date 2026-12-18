@@ -1,6 +1,7 @@
 import type {
   EnvironmentModuleNode,
   Manifest,
+  ManifestChunk,
   Plugin,
   ViteDevServer,
 } from "vite";
@@ -35,6 +36,33 @@ export function replaceFreshCssPlaceholders(
     FRESH_CSS_PLACEHOLDER,
     css ? JSON.stringify(css.map((href) => `/${href}`)) : "null",
   );
+}
+
+// A route chunk's own `css` misses styles of modules that Rollup moved
+// into a shared chunk (e.g. a component imported by several routes).
+// Follow static imports like Vite's backend integration guide suggests,
+// but stop at entry chunks: their CSS is handled by the app wrapper.
+function collectChunkCss(
+  manifest: Manifest,
+  chunk: ManifestChunk,
+): string[] | undefined {
+  const css = new Set<string>();
+  const seen = new Set<ManifestChunk>();
+
+  function visit(current: ManifestChunk) {
+    if (seen.has(current)) return;
+    seen.add(current);
+
+    // Preserve import order for the cascade, with the importing chunk last.
+    for (const key of current.imports ?? []) {
+      const dep = manifest[key];
+      if (dep && !dep.isEntry) visit(dep);
+    }
+    current.css?.forEach((id) => css.add(id));
+  }
+
+  visit(chunk);
+  return css.size > 0 ? Array.from(css) : chunk.css;
 }
 
 export function serverSnapshot(options: ResolvedFreshViteConfig): Plugin[] {
@@ -554,7 +582,10 @@ export default ${JSON.stringify(route.css)}
             if (!content.includes(FRESH_CSS_PLACEHOLDER)) continue;
 
             // Replace all placeholders in the file with the CSS
-            const replaced = replaceFreshCssPlaceholders(content, info.css);
+            const replaced = replaceFreshCssPlaceholders(
+              content,
+              collectChunkCss(manifest, info),
+            );
 
             await Deno.writeTextFile(filePath, replaced);
           }

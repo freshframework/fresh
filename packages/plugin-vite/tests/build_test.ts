@@ -530,6 +530,38 @@ integrationTest(
   },
 );
 
+integrationTest(
+  "vite build - css modules in a component shared by several routes are injected",
+  async () => {
+    const fixture = path.join(FIXTURE_DIR, "shared_chunk_css_modules");
+    await using res = await buildVite(fixture);
+
+    await launchProd(
+      { cwd: res.tmp },
+      async (address) => {
+        await withBrowser(async (page) => {
+          for (const route of ["/a", "/b"]) {
+            await page.goto(`${address}${route}`, {
+              waitUntil: "networkidle2",
+            });
+
+            const color = await page
+              .locator<HTMLHeadingElement>(".purple > h1")
+              .evaluate((el) => window.getComputedStyle(el).color);
+            expect(color).toEqual("rgb(128, 0, 128)");
+          }
+
+          // Both rules have the same specificity, so the second import wins.
+          await page.goto(`${address}/both`, { waitUntil: "networkidle2" });
+          const color = await page.locator<HTMLHeadingElement>("h1")
+            .evaluate((el) => window.getComputedStyle(el).color);
+          expect(color).toEqual("rgb(0, 0, 255)");
+        });
+      },
+    );
+  },
+);
+
 integrationTest("vite build - remote island", async () => {
   const fixture = path.join(FIXTURE_DIR, "remote_island");
   await using res = await buildVite(fixture);
