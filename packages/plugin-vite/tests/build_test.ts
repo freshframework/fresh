@@ -550,6 +550,12 @@ integrationTest(
               .evaluate((el) => window.getComputedStyle(el).color);
             expect(color).toEqual("rgb(128, 0, 128)");
           }
+
+          // Both rules have the same specificity, so the second import wins.
+          await page.goto(`${address}/both`, { waitUntil: "networkidle2" });
+          const color = await page.locator<HTMLHeadingElement>("h1")
+            .evaluate((el) => window.getComputedStyle(el).color);
+          expect(color).toEqual("rgb(0, 0, 255)");
         });
       },
     );

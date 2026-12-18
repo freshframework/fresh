@@ -46,21 +46,22 @@ function collectChunkCss(
   manifest: Manifest,
   chunk: ManifestChunk,
 ): string[] | undefined {
-  const css = new Set(chunk.css);
-  const seen = new Set<string>();
-  const queue = [...(chunk.imports ?? [])];
-  let key: string | undefined;
-  while ((key = queue.pop()) !== undefined) {
-    if (seen.has(key)) continue;
-    seen.add(key);
+  const css = new Set<string>();
+  const seen = new Set<ManifestChunk>();
 
-    const dep = manifest[key];
-    if (dep === undefined || dep.isEntry) continue;
+  function visit(current: ManifestChunk) {
+    if (seen.has(current)) return;
+    seen.add(current);
 
-    dep.css?.forEach((id) => css.add(id));
-    if (dep.imports !== undefined) queue.push(...dep.imports);
+    // Preserve import order for the cascade, with the importing chunk last.
+    for (const key of current.imports ?? []) {
+      const dep = manifest[key];
+      if (dep && !dep.isEntry) visit(dep);
+    }
+    current.css?.forEach((id) => css.add(id));
   }
 
+  visit(chunk);
   return css.size > 0 ? Array.from(css) : chunk.css;
 }
 
